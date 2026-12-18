@@ -35,8 +35,10 @@ function update(t,action){
  try{localStorage.setItem('sunoport1',JSON.stringify(history))}catch{notice.textContent='Browser storage unavailable. Changes may be temporary.'}
 }
 function clock(s){return Number.isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00'}
-async function load(term=''){
- const res=await fetch(base+(term?'search?query='+encodeURIComponent(term):'trending?time=week')+'&limit=50&app_name=Sunoport',{signal:AbortSignal.timeout(12000)});
+async function load(term='',cancel){
+ const timeout=AbortSignal.timeout(12000);
+ const signal=cancel&&AbortSignal.any?AbortSignal.any([cancel,timeout]):timeout;
+ const res=await fetch(base+(term?'search?query='+encodeURIComponent(term):'trending?time=week')+'&limit=50&app_name=Sunoport',{signal});
  if(!res.ok)throw Error(res.status);
  const result=[];
  for(const x of (await res.json()).data){
@@ -50,9 +52,67 @@ async function load(term=''){
 function describe(t,node){
  node.replaceChildren(el('b',t.name),el('em',[t.artist,t.genre].filter(Boolean).join(' · ')));
 }
+let timer,controller,groups=new Map(),recent=[];
+const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim();
+const unique=items=>Array.from(new Map(items.map(t=>[t.id,t])).values());
+function matches(term){
+ const words=normalize(term).split(' ').filter(Boolean);
+ return words.length?[...catalog.values()].filter(t=>{
+  const text=normalize([t.name,t.artist,t.genre,...t.keys].join(' '));
+  return words.every(w=>text.includes(w));
+ }):[];
+}
+function renderSearch(hits,extra=[],fallback=false){
+ const used=new Set();
+ shown=[];groups.clear();
+ function add(label,items){
+  const first=shown.length;
+  for(const t of items)if(!used.has(t.id)){used.add(t.id);shown.push(t)}
+  if(shown.length>first&&label)groups.set(first,label);
+ }
+ add(fallback?'Broader matches':'',hits.slice(0,5));
+ const seeds=hits.slice(0,5);
+ const affinity=t=>Math.max(0,...seeds.map(s=>
+  (s.artist===t.artist?8:0)+(s.genre&&s.genre===t.genre?2:0)+
+  t.keys.filter(k=>k&&s.keys.includes(k)).length));
+ const related=unique([...extra,...hits.slice(5),...[...catalog.values()].filter(t=>affinity(t)>=3)])
+  .filter(t=>!used.has(t.id)).sort((a,b)=>affinity(b)-affinity(a));
+ add('Related songs',related.slice(0,6));
+ if(!hits.length)add('Recommended for you',mix([...catalog.values()],history).slice(0,8));
+ add('More results',hits.slice(5));
+ draw();
+}
+async function search(term,id,status){
+ controller=new AbortController();
+ const signal=controller.signal;
+ const local=matches(term);
+ if(local.length)renderSearch(local);
+ let hits=[],failed=false,broader=false;
+ try{hits=await load(term,signal)}catch{failed=true}
+ if(id!==request)return;
+ hits=unique([...hits,...local]);
+ const words=term.split(/\s+/);
+ if(!failed&&!hits.length&&words.length>1){
+  const shorter=words.slice(0,Math.ceil(words.length/2)).join(' ');
+  try{hits=await load(shorter,signal);broader=hits.length>0}catch{failed=true}
+ }
+ if(id!==request)return;
+ status.textContent=failed?'Audius could not be reached. Showing available tracks.':
+  broader?'No exact matches. Try these instead.':hits.length?'':'No matches on Audius. Try another title or artist.';
+ recent=hits.slice(0,6);
+ renderSearch(hits,[],broader);
+ const seed=hits.find(t=>!t.local);
+ const more=seed&&normalize(seed.artist)!==normalize(term)?seed.artist:seed?.genre;
+ if((!seed&&catalog.size)||(more&&normalize(more)===normalize(term)))return;
+ try{
+  const extra=await load(more||'',signal);
+  if(id===request)renderSearch(hits,seed?extra:[],broader);
+ }catch{} // Keep the primary results if the secondary request fails.
+}
 function draw(){
  list.replaceChildren();
- shown.forEach(t=>{
+ shown.forEach((t,i)=>{
+ if(groups.has(i))list.append(el('h3',groups.get(i)));
  const row=el('div','','row'+(current?.id===t.id?' playing':''));
  const song=el('button','','song'),caption=el('div'),fallback=el('div','♫','cover');
  if(t.art){const img=el('img');img.alt='';img.loading='lazy';img.onerror=()=>img.replaceWith(fallback);img.src=t.art;song.append(img)}else song.append(fallback);
@@ -65,32 +125,44 @@ function draw(){
  if(!shown.length&&!$('#status').textContent)list.append(el('p',(['Search for music or add audio to get started.','Search for more songs to expand your discoveries.','No free tracks found.','Tap a heart to save a track here.','Your recently played songs will appear here.','Use Add audio to select songs from this device.'][view]||'No free matches on Audius. Try another song or artist.')));
 }
 async function show(mode,term=''){
+ clearTimeout(timer);controller?.abort();groups.clear();
+ $('section').hidden=mode===6;
+ if(mode!==6)query.value='';
  view=mode;const id=++request,status=$('#status');
  tabs.forEach((b,i)=>b.classList.toggle('active',i===mode));
  $('#title').textContent=tabs[mode]?.textContent||'Results for “'+term+'”';
  list.replaceChildren();shown=[];status.textContent='';
- let results=[];
- if(mode<3||mode===6){
+ if(mode===6){
+  status.textContent='Searching Audius…';
+  return search(term,id,status);
+ }
+ if(mode<3){
  status.textContent='Finding tracks…';
  try{
- if(mode===6)results=await load(term);
- else{
  if(!chart.length)chart=await load();
  if(mode<2){
  const seed=Object.values(history).filter(h=>!h.track.local&&(h.like||h.ends>h.skips)).sort((a,b)=>(b.played||0)-(a.played||0))[0];
  if(seed)await load(seed.track.artist);
- }
  }
  }catch{if(id===request)status.textContent='Audius is unavailable. Try again or use Add audio.'}
  if(id!==request)return;
  if(status.textContent==='Finding tracks…')status.textContent='';
  }
  const pool=[...catalog.values()];
- shown=[()=>mix(pool,history).slice(0,50),()=>mix(pool,history,true).slice(0,50),()=>chart,()=>pool.filter(t=>history[t.id]?.like),()=>pool.filter(t=>history[t.id]?.played).sort((a,b)=>history[b.id].played-history[a.id].played),()=>pool.filter(t=>t.local),()=>results][mode]();
+ const picks=fresh=>unique([...recent.filter(t=>!fresh||!history[t.id]?.played).slice(0,3),...mix(pool,history,fresh)]).slice(0,50);
+ shown=[()=>picks(false),()=>picks(true),()=>chart,()=>pool.filter(t=>history[t.id]?.like),()=>pool.filter(t=>history[t.id]?.played).sort((a,b)=>history[b.id].played-history[a.id].played),()=>pool.filter(t=>t.local)][mode]();
  draw();
 }
 tabs.forEach((b,i)=>b.onclick=()=>show(i));
-$('form').onsubmit=e=>{e.preventDefault();if(query.value.trim())show(6,query.value.trim())};
+query.oninput=e=>{
+ clearTimeout(timer);
+ if(e.isComposing)return;
+ const term=query.value.trim();
+ if(!term)return show(0);
+ if(view===6){request++;controller?.abort()}
+ timer=setTimeout(()=>show(6,term),400);
+};
+$('form').onsubmit=e=>{e.preventDefault();const term=query.value.trim();term?show(6,term):show(0)};
 for(const term of ['Bollywood','Punjabi','Gujarati','English pop','Tamil','K-pop','Afrobeats','Latin','Lo-Fi','House']){
  const b=el('button',term);b.onclick=()=>{query.value=term;show(6,term)};$('#tags').append(b);
 }
