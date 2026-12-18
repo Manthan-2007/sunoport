@@ -1,15 +1,17 @@
 # Sunoport
 
-A free, responsive music player for mobile and desktop browsers. Search Audius in any script, play available free tracks, or select audio from your own device.
+A responsive, browser-based music player. Open index.html and app.js together via a static server or import the repository into Vercel with no build step.
 
-## How to listen
+## Listening
 
-Choose a song, heart a favourite, then open For you again. New to you excludes tracks already played in this browser. Likes, listens of 85% or more and skips before 15 seconds influence the ranking of songs with similar artists, genres, moods and tags. Play mix alternates familiar and unheard songs when both are available and occasionally explores a random pick.
+Play audio mix starts an audio-only queue of available Audius songs and local files. Tap the mini-player for artwork, seeking, shuffle and repeat. Background playback and hardware controls depend on browser and device support. The audio queue never switches to a video automatically.
 
-## Hosting
+Search shows curated artist and label videos in a visible YouTube player. Other searches can use MusicBrainz recordings, ListenBrainz audience counts and artist picks, links to YouTube Music, and separately identified community audio. Catalogue matches are not proof of a playable recording. YouTube playback may contain ads and requires the visible player.
 
-Open index.html alongside app.js or import this repository into Vercel as Other with no build step. No paid AI or backend is required. Availability depends on the Audius public API, provider limits, region and browser. No music is hosted in the repository.
+## Your library
+
+Use the heart to like a song and the plus button to make a playlist. The personal mix uses shared artists, genres and tags, early skips, likes and completed plays. Library, playlists and listening data are browser-local. Reselect local files after a refresh. Clearing site data resets the profile.
 
 ## Privacy
 
-Searches, seed artist queries, cover requests and streams go to Audius and its content hosts. Listening data and local file names are stored in this browser. Clear site data to reset. Re-select device files after reloading. No account sync.
+The site is public. There is no login or sharing backend. Searches and media requests reach the respective providers, including YouTube thumbnail images. Selected device audio is played locally. No API secrets or audio files are stored in this repository.
