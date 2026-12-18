@@ -155,8 +155,8 @@ async function metadata(term,signal){
  if(!r.ok)throw Error(r.status);
  return r.json();
  };
- const queryText='recording:"'+q+'" OR artist:"'+q+'" OR ('+q.split(' ').filter(x=>!['or','and','not'].includes(x)).map(w=>'"'+w+'"').join(' AND ')+')';
- const data=await get('https://musicbrainz.org/ws/2/recording/?fmt=json&limit=25&query='+encodeURIComponent(queryText));
+ const queryText='(recording:"'+q+'" AND isrc:*)^4 OR recording:"'+q+'"^2 OR artist:"'+q+'" OR ('+q.split(' ').filter(x=>!['or','and','not'].includes(x)).map(w=>'"'+w+'"').join(' AND ')+')';
+ const data=await get('https://musicbrainz.org/ws/2/recording/?fmt=json&limit=100&query='+encodeURIComponent(queryText));
  const rows=data.recordings.filter(r=>r.title&&r['artist-credit']?.length&&r.releases?.some(x=>x.status==='Official')&&!version.test(norm(r.disambiguation||''))&&(!r.length||r.length>60000))
  .map(r=>({artistId:r['artist-credit'][0]?.artist?.id,id:r.id,name:r.title,artist:r['artist-credit'].map(x=>x.name||x.artist.name).join(', '),score:Number(r.score),listeners:0}))
  .filter(t=>q.split(' ').every(w=>norm(t.name+' '+t.artist).includes(w))&&!version.test(norm(t.name)));
@@ -165,7 +165,11 @@ async function metadata(term,signal){
  rows.forEach((t,i)=>t.listeners=counts[i]?.total_user_count||0);
  }catch{} // Catalogue relevance remains usable during a popularity outage.
  const rank=t=>(norm(t.name)===q?1000:0)+Math.log1p(t.listeners)*10+t.score;
- const best=clean(rows.sort((a,b)=>rank(b)-rank(a))).slice(0,5);
+ const ranked=clean(rows.sort((a,b)=>rank(b)-rank(a)));
+ const precise=ranked.filter(t=>[t.name,t.name+' '+t.artist,t.artist+' '+t.name].some(x=>norm(x)===q));
+ const artistMatches=ranked.filter(t=>norm(t.artist)===q);
+ const best=precise.length&&(!artistMatches.length||precise[0].listeners>=artistMatches[0].listeners)?
+  precise.slice(0,1):(artistMatches.length?artistMatches:ranked).slice(0,5);
  if(!signal.aborted)mbCache.set(q,best);
  return best;
 }
@@ -208,7 +212,8 @@ async function search(term,id,status){
  if(!artist)return;
  try{
  const res=await fetch('https://api.listenbrainz.org/1/popularity/top-recordings-for-artist/'+encodeURIComponent(artist),{signal:AbortSignal.any?AbortSignal.any([signal,AbortSignal.timeout(4500)]):signal});
- const tracks=await res.json();
+ const json=await res.json();
+ const tracks=Array.isArray(json)?json:json.recordings;
  if(id!==request||!Array.isArray(tracks))return;
  topSongs=clean(tracks.filter(x=>x.recording_name&&x.artist_name).map(x=>({name:x.recording_name,artist:x.artist_name})))
  .filter(t=>!links.some(l=>norm(l.name)===norm(t.name))).slice(0,8);
@@ -289,7 +294,7 @@ async function show(mode,term=''){
  if(!chart.length)chart=clean(await load());
  if(mode<2){
  const seed=Object.values(history).filter(h=>!h.track.local&&(h.like||h.ends>h.skips)).sort((a,b)=>(b.played||0)-(a.played||0))[0];
- if(id===request&&seed&&!seed.track.video&&!recent.length)recent=unique([...recent,...clean(await load(seed.track.artist))]);
+ if(seed&&!seed.track.video&&!recent.length){const suggestions=await load(seed.track.artist);if(id===request)recent=clean(suggestions)}
  }
  }catch{if(id===request)status.textContent='Audius is unavailable. Try again or use Add audio.'}
  if(id!==request)return;
