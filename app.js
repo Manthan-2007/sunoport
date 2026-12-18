@@ -444,7 +444,7 @@ function begin(t,items=shown){
  if(dialog.open)dialog.close();
  if(started&&!credited&&(current.video?(player?.getCurrentTime?.()??16):audio.currentTime)<15&&current.id!==t.id)update(current,'skips');
  queue=items.filter(x=>!!x.video===!!t.video);current=t;setupSession(t);started=credited=false;notice.textContent='';describe(t,$('#info'));
- if(t.video)startVideo(t);else{closeVideo();audio.src=t.url;play()}draw();if(reopen&&!t.video)drawer();
+ if(t.video)startVideo(t);else{closeVideo();seek.value=0;$('#time').textContent='Loading…';audio.src=t.url;play()}draw();if(reopen&&!t.video)drawer();
 }
 function step(n,auto=false){
  if(!current)return begin(shown[0]);
