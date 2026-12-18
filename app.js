@@ -92,6 +92,15 @@ if(typeof module!=='undefined')module.exports=Object.assign(mix,{official,findOf
 if(typeof document!=='undefined'){
 const $=s=>document.querySelector(s),el=(tag,text,cls)=>{const x=document.createElement(tag);x.textContent=text||'';if(cls)x.className=cls;return x};
 const audio=new Audio(),list=$('#list'),notice=$('#notice'),seek=$('#seek'),query=$('input[type=search]');
+// Use one native media element across navigation and queue transitions.
+audio.preload='auto';
+audio.setAttribute('playsinline','');
+document.body.append(audio);
+function audioCategory(value){
+ try{
+  if(navigator.audioSession&&navigator.audioSession.type!==value)navigator.audioSession.type=value;
+ }catch{} // Older WebKit builds only support their default audio behaviour.
+}
 const base='https://api.audius.co/v1/tracks/',catalog=new Map();
 let history={},view=0,shown=[],queue=[],current,chart=[],request=0,started=false,credited=false;
 try{history=JSON.parse(localStorage.getItem('sunoport1')||'{}')}catch{}
@@ -139,7 +148,7 @@ for(const name of pages){
 $('#home').onclick=()=>show('Home');
 $('#add').onclick=()=>$('#files').click();
 function describe(t,node){
- node.replaceChildren(el('b',t.name),el('em',t.artist+' · '+(t.video?'YouTube':t.local?'Device':'Audius')));
+ node.replaceChildren(el('b',t.name),el('em',(t.video?'YouTube video':t.local?'Device audio':'Audius audio')+' · '+t.artist));
 }
 function artwork(t){
  const box=el('span','♫','art');
@@ -204,6 +213,8 @@ function hero(){
  h.innerHTML='<svg aria-hidden="true" viewBox="0 0 900 400" preserveAspectRatio="none" fill="none" stroke-width="1.6">'+wave+'</svg><small>MADE FOR YOU</small><h1>Daily rotation</h1><p>Favourites and fresh finds, tuned by your likes and skips.</p>';
  const audioMix=()=>mix([...catalog.values()].filter(t=>!t.video&&(t.local||chart.includes(t)||history[t.id]?.like)),history);
  h.append(btn('▶　Play audio mix',()=>{const q=audioMix();if(q.length)begin(q[0],q);else notice.textContent='Waiting for audio. You can also add a file.'},'primary'));
+ const browse=btn('Audio tracks',()=>show('Collection',{name:'Background audio',tracks:audioMix()}),'pill');
+ browse.style.margin='8px 0 0 8px';h.append(browse);
  topArea.append(h);
 }
 const genres=['Bollywood','Punjabi','Gujarati','English pop','Tamil','K-pop','Afrobeats','Latin','Lo-Fi','House'];
@@ -270,7 +281,7 @@ function setupSession(t){
  }catch{}
  try{
   session.metadata=t.video?null:new MediaMetadata({title:t.name,artist:t.artist,album:t.genre||'Sunoport',artwork:t.art?[{src:t.art}]:[]});
-  session.playbackState='none';
+  if(t.video)session.playbackState='none';
  }catch{}
 }
 function syncPosition(){
@@ -319,6 +330,7 @@ async function search(term,id){
  const render=()=>{
  list.replaceChildren();shown=[...local,...hits,...related];
  rows(local,'On this device');rows(hits,hits.length===1?'Top result':'Songs');
+ if(hits.length)list.append(el('p','YouTube requires the screen to stay on. For background listening, use Play audio mix or add a local file.'));
  rail(sets,'Related playlists','sets');rows(related.slice(0,6),'Related songs',true);
  rail(groupBy(hits,artist),'Artists','sets');rail(groupBy(hits,album),'Albums','sets');
  };
@@ -437,14 +449,24 @@ function toggle(){
  if(panel.hidden)return startVideo(current);
  if(player?.getPlayerState?.()===1)player.pauseVideo();else player?.playVideo?.();
 }
-function play(){audio.play().catch(e=>{if(e.name!=='AbortError')notice.textContent='Playback unavailable. Press play again or choose another track.'})}
+function play(){
+ if(!current||current.video)return;
+ audioCategory('playback');
+ const track=current;
+ audio.play().catch(e=>{
+  if(track!==current||e.name==='AbortError')return;
+  notice.textContent=e.name==='NotAllowedError'?'Your browser paused playback. Tap Play to resume.':'Playback unavailable. Press play again or choose another track.';
+ });
+}
 function begin(t,items=shown){
  if(!t)return;
  const reopen=dialog.open&&dialog.querySelector('.transport');
  if(dialog.open)dialog.close();
  if(started&&!credited&&(current.video?(player?.getCurrentTime?.()??16):audio.currentTime)<15&&current.id!==t.id)update(current,'skips');
  queue=items.filter(x=>!!x.video===!!t.video);current=t;setupSession(t);started=credited=false;notice.textContent='';describe(t,$('#info'));
- if(t.video)startVideo(t);else{closeVideo();seek.value=0;$('#time').textContent='Loading…';audio.src=t.url;play()}draw();if(reopen&&!t.video)drawer();
+ if(t.video){audioCategory('auto');startVideo(t)}
+ else{closeVideo();seek.value=0;$('#time').textContent='Loading…';audio.src=t.url;play()}
+ draw();if(reopen&&!t.video)drawer();
 }
 function step(n,auto=false){
  if(!current)return begin(shown[0]);
